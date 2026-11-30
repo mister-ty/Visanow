@@ -204,3 +204,59 @@ def test_crear_rechaza_un_respaldo_sospechosamente_pequeno(
     with pytest.raises(SystemExit) as fallo:
         respaldo.crear(verificar_despues=False)
     assert 'pesa demasiado poco' in str(fallo.value)
+
+
+# ------------------------------------ el archivo de 0 bytes que parece respaldo
+
+def test_un_respaldo_que_falla_no_deja_el_archivo_vacio(carpeta, monkeypatch):
+    """`pg_dump --file` crea el archivo apenas arranca. Cuando falla —la base
+    pausada, la red caída— deja un .dump de 0 bytes, y en la carpeta eso se ve
+    igual que un respaldo bueno: su fecha, su nombre, su sitio en la lista.
+
+    Pasó de verdad. Entre el 23/10 y el 24/11 quedaron cinco así, y los del 18,
+    19 y 20 de noviembre eran los únicos archivos de esos días: mirando la
+    carpeta parecía que había respaldo diario.
+    """
+    import subprocess
+
+    viejo = dump(carpeta, 'visanow-2026-11-01_2000.dump')
+
+    def pg_dump_que_falla(cmd, **kwargs):
+        # Igual que el de verdad: crea el archivo y después falla.
+        destino = cmd[cmd.index('--file') + 1]
+        open(destino, 'wb').close()
+        return subprocess.CompletedProcess(cmd, 1, '', 'FATAL: tenant or user not found')
+
+    monkeypatch.setattr(respaldo.subprocess, 'run', pg_dump_que_falla)
+    monkeypatch.setattr(respaldo, '_url', lambda: 'postgresql://x/y')
+    monkeypatch.setattr(respaldo, '_bin', lambda n: n)
+
+    with pytest.raises(SystemExit) as fallo:
+        respaldo.crear(verificar_despues=False)
+
+    assert 'se borró el archivo vacío' in str(fallo.value)
+    quedaron = sorted(p.name for p in carpeta.glob('visanow-*.dump'))
+    assert quedaron == [viejo.name], (
+        'quedó un archivo de 0 bytes haciéndose pasar por respaldo')
+
+
+def test_limpiar_se_lleva_los_vacios_aunque_sean_de_hoy(carpeta):
+    """Los cinco que ya están en la carpeta son de corridas viejas que fallaron
+    antes de que `crear` aprendiera a borrarlos. No sirven y sí estorban."""
+    bueno = dump(carpeta, 'visanow-2026-11-30_1000.dump')
+    vacio_de_hoy = dump(carpeta, 'visanow-2026-11-30_2000.dump', bytes_=0)
+    vacio_viejo = dump(carpeta, 'visanow-2026-11-18_2000.dump', bytes_=0, dias_atras=12)
+
+    respaldo.limpiar()
+
+    assert bueno.exists(), 'el respaldo bueno no se toca'
+    assert not vacio_de_hoy.exists()
+    assert not vacio_viejo.exists()
+
+
+def test_limpiar_no_confunde_un_respaldo_chico_con_uno_vacio(carpeta):
+    """El corte son 10.000 bytes, el mismo con el que `crear` decide que algo
+    salió mal. Un respaldo de verdad pesa unos 470.000."""
+    chico_pero_valido = dump(carpeta, 'visanow-2026-11-30_1100.dump', bytes_=12_000)
+    respaldo.limpiar()
+    assert chico_pero_valido.exists()

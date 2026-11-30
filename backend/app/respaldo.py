@@ -170,13 +170,32 @@ def crear(verificar_despues: bool = True) -> pathlib.Path:
     # Formato propio de PostgreSQL: pesa menos y se restaura con pg_restore,
     # que puede hacerlo por partes. Solo el esquema `public`: lo demas que trae
     # Supabase (auth, storage) no es nuestro y no nos toca respaldarlo.
-    _correr([_bin('pg_dump'), '--format=custom', '--compress=9',
-             '--schema=public', '--no-owner', '--no-privileges',
-             '--file', str(archivo), _url()])
-    tamano = archivo.stat().st_size
+    #
+    # Se le deja fallar para poder BORRAR el archivo antes de salir. `pg_dump
+    # --file` crea el archivo apenas arranca, así que cuando falla —la base
+    # pausada, la red caída— deja un .dump de 0 bytes. Y un archivo de 0 bytes
+    # en la carpeta de respaldos parece un respaldo: en la lista se ve igual que
+    # los buenos, con su fecha y su nombre. Pasó de verdad: entre el 23/10 y el
+    # 24/11 quedaron cinco así, y el del 18, 19 y 20 de noviembre eran los
+    # únicos de esos días.
+    r = _correr([_bin('pg_dump'), '--format=custom', '--compress=9',
+                 '--schema=public', '--no-owner', '--no-privileges',
+                 '--file', str(archivo), _url()], permitir_fallo=True)
+    tamano = archivo.stat().st_size if archivo.exists() else 0
+    # Las dos causas se dicen distinto porque se diagnostican distinto: una es
+    # «no pude conectarme» y la otra «conecté y traje casi nada». Lo que sí es
+    # igual en las dos es que el archivo se borra.
+    if r.returncode != 0 or tamano < 10_000:
+        archivo.unlink(missing_ok=True)
+        if r.returncode != 0:
+            print((r.stderr or r.stdout)[-1200:])
+            raise SystemExit(
+                f'El respaldo falló y se borró el archivo vacío ({archivo.name}). '
+                'Los respaldos anteriores siguen ahí: no se tocó ninguno.')
+        raise SystemExit(
+            f'El respaldo pesa demasiado poco ({tamano:,} bytes): algo salió mal. '
+            f'Se borró {archivo.name}; los anteriores siguen ahí.')
     print(f'   {tamano:,} bytes')
-    if tamano < 10_000:
-        raise SystemExit('El respaldo pesa demasiado poco: algo salió mal.')
 
     # Verificar ANTES de borrar nada, y hacerle caso al resultado.
     #
@@ -198,16 +217,28 @@ def crear(verificar_despues: bool = True) -> pathlib.Path:
 
 
 def limpiar() -> None:
-    """Borra lo más viejo que el plazo. Guardar para siempre tampoco sirve."""
+    """Borra lo más viejo que el plazo, y los vacíos sin importar la edad.
+
+    Los vacíos son los que dejaron las corridas que fallaron antes de que
+    `crear` aprendiera a borrarlos. No sirven de nada y sí estorban: en la
+    carpeta se ven igual que un respaldo bueno, así que al mirar la lista uno
+    cree que tiene respaldo de ese día.
+    """
     limite = dt.datetime.now(BOGOTA) - dt.timedelta(days=DIAS_A_GUARDAR)
-    borrados = 0
+    borrados = vacios = 0
     for viejo in DESTINO.glob('visanow-*.dump'):
+        if viejo.stat().st_size < 10_000:
+            viejo.unlink()
+            vacios += 1
+            continue
         cuando = dt.datetime.fromtimestamp(viejo.stat().st_mtime, BOGOTA)
         if cuando < limite:
             viejo.unlink()
             borrados += 1
     if borrados:
         print(f'   {borrados} respaldo(s) de más de {DIAS_A_GUARDAR} días, eliminados')
+    if vacios:
+        print(f'   {vacios} respaldo(s) vacío(s) de corridas que fallaron, eliminados')
 
 
 # --------------------------------------------------------------- verificar
