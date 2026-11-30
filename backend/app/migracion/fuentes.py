@@ -92,6 +92,12 @@ class Aporte:
     pasaporte: str | None = None
     ds160: str | None = None
     id_externo: str | None = None
+    #: Lo que la administradora empezó a llevar en el Excel en noviembre. La
+    #: fecha es la que alimenta el orden «lo que vence primero»: sin ella, un
+    #: trámite migrado no vence nunca y no sale en la lista del día.
+    proxima_accion: str | None = None
+    proxima_accion_fecha: dt.date | None = None
+    responsable: str | None = None
 
     # dinero
     servicio: str | None = None
@@ -122,8 +128,14 @@ class Hoja:
 
 # ---------------------------------------------------------------- utilidades
 
-def _persona_de(fila: Fila, columna: str) -> tuple[str | None, str | None, list[str]]:
-    """Devuelve (nombre, anotación, acompañantes)."""
+def _persona_de(fila: Fila, *columnas: str) -> tuple[str | None, str | None, list[str]]:
+    """Devuelve (nombre, anotación, acompañantes).
+
+    Acepta varios nombres de columna y usa el primero que traiga algo: las hojas
+    cambian de encabezado entre una versión del libro y la siguiente, y leer los
+    dos deja que las dos versiones se puedan cargar.
+    """
+    columna = next((c for c in columnas if fila.texto(c)), columnas[0])
     bruto = fila.texto(columna)
     if not es_nombre_de_persona(bruto):
         if bruto:
@@ -164,19 +176,38 @@ def _estado_y_resultado(fila: Fila, a: Aporte, col_estado: str | None, col_resul
 # ------------------------------------------------------- lectores de operación
 
 def _op_2026(fila: Fila) -> Aporte:
+    """La hoja viva de la operación.
+
+    En noviembre de 2026 la administradora la rehízo y le cambió el nombre a
+    tres columnas: `Cliente` pasó a `NOMBRE`, `Tipo` a `Servicio` y `Estado del
+    Trámite` a `Etapa`. Se leen los dos nombres —el viejo primero— porque el
+    libro de septiembre sigue siendo una fuente válida y hay que poder volver a
+    cargarlo; si solo se leyera el nombre nuevo, esa carga quedaría muda y sin
+    avisar, que es la peor forma de romperse.
+
+    Y trajo columnas que antes no existían y que el sistema sí sabe usar:
+    responsable, próxima acción y la fecha del próximo seguimiento. Esa última
+    es la que alimenta el orden «lo que vence primero».
+    """
     a = Aporte()
-    a.persona, a.anotacion, a.acompanantes = _persona_de(fila, 'Cliente')
+    a.persona, a.anotacion, a.acompanantes = _persona_de(fila, 'Cliente', 'NOMBRE')
     a.telefono = fila.texto('CELULAR')
-    # «Estado real» es la columna que la operación mantiene al día; «Estado del
-    # Trámite» arrastra el valor con el que se creó la fila. Manda la primera y
-    # la segunda queda de respaldo.
+    # «Estado real» es la columna que la operación mantiene al día; «Etapa» —antes
+    # «Estado del Trámite»— arrastra el valor con el que se creó la fila. Manda la
+    # primera y la segunda queda de respaldo.
     _estado_y_resultado(fila, a, 'Estado real', 'Resultado')
     if a.estado is None:
         _estado_y_resultado(fila, a, 'Estado del Trámite', None)
+    if a.estado is None:
+        _estado_y_resultado(fila, a, 'Etapa', None)
     a.pais_cita = fila.texto('País de la Cita')
     _cita(fila, 'Fecha CAS', 'cas', a.citas)
     _cita(fila, 'Fecha Entrevista', 'entrevista', a.citas)
-    a.servicio, _ = hom.servicio(fila.texto('Tipo'))
+    a.servicio, _ = hom.servicio(fila.texto('Tipo') or fila.texto('Servicio'))
+    a.proxima_accion = fila.texto('Prox accion')
+    prox = fila.fecha('Prox segui')
+    a.proxima_accion_fecha = prox.date() if prox else None
+    a.responsable = fila.texto('Responsable')
     return a
 
 

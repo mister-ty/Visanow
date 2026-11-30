@@ -268,6 +268,35 @@ class Carga(Migracion):
         estado_id = self.estados.get(a.estado or ESTADO_POR_DEFECTO) or self.estados[ESTADO_POR_DEFECTO]
         ultima = max((c for _, c in a.citas), default=None) or dt.datetime.now(BOGOTA)
 
+        # El mismo trámite no entra dos veces, por la misma razón que las ventas:
+        # la fila se mueve y la llave por posición deja de reconocerlo. De la
+        # primera carga quedaron 81 grupos de trámites repetidos (173 trámites),
+        # todos de la misma persona para el mismo país anotada en dos hojas.
+        #
+        # Son dos condiciones y hacen falta las dos.
+        #
+        # (a) MISMA HOJA. Una hoja como `2026` es la foto del estado de hoy: una
+        #     fila es el trámite que esa persona tiene en curso, no uno nuevo.
+        #     Al recargarla hay que reconocerlo esté como esté, incluso cerrado.
+        #     Sin esta parte, el ensayo creó 284 trámites y dejó 267 grupos
+        #     repetidos, porque 362 de los 551 están finalizados y la condición
+        #     (b) sola no los ve.
+        #
+        # (b) ABIERTO EN OTRA HOJA. Es la que ataca los 81 grupos heredados, que
+        #     son la misma persona anotada en `2026` y en `GENERAL`. Aquí sí se
+        #     mira solo lo abierto, y es deliberado: D-14 dice que si le niegan
+        #     la visa y vuelve a aplicar, el reintento es un trámite nuevo, así
+        #     que bloquear por «ya tuvo uno a Estados Unidos» impediría
+        #     registrarlo.
+        mismo = select(Casos.id).where(Casos.solicitante_id == solicitante_id,
+                                       Casos.pais_id == pais_id)
+        de_la_misma_hoja = mismo.where(Casos.origen_archivo == fila.archivo,
+                                       Casos.origen_hoja == fila.hoja)
+        abierto = (mismo.join(EstadosOperativos, EstadosOperativos.id == Casos.estado_id)
+                   .where(EstadosOperativos.es_final.is_(False)))
+        if self.db.scalar(de_la_misma_hoja.limit(1)) or self.db.scalar(abierto.limit(1)):
+            return False
+
         caso = Casos(solicitante_id=solicitante_id, pais_id=pais_id, sede_id=sede_id,
                      estado_id=estado_id,
                      # Lo que viene del export del SaaS trae número de solicitud:
@@ -275,6 +304,12 @@ class Carga(Migracion):
                      fuente='saas' if a.id_externo else 'manual', id_externo=a.id_externo,
                      resultado=a.resultado,
                      resultado_nota=a.resultado_nota or a.nota,
+                     # Lo que la administradora ya lleva a mano en el Excel. La
+                     # fecha importa más de lo que parece: sin ella el trámite
+                     # migrado no vence nunca y no aparece en «lo que vence
+                     # primero», que es la lista con la que se arma el día.
+                     proxima_accion=a.proxima_accion,
+                     proxima_accion_fecha=a.proxima_accion_fecha,
                      ultima_actividad_en=ultima,
                      origen_archivo=fila.archivo, origen_hoja=fila.hoja, origen_fila=fila.numero_fila)
         ds160 = a.ds160 or self.ds160_de.pop(a.persona.strip().upper(), None)
@@ -339,6 +374,29 @@ class Carga(Migracion):
         cantidad = int(a.cantidad) if a.cantidad and a.cantidad >= 1 else 1
         pactado = a.valor_cobrado or 0.0
         lista = self.tarifas.get(servicio_id, pactado) or pactado
+
+        # La misma venta no entra dos veces, aunque la fila se haya movido.
+        #
+        # La idempotencia por `(archivo, hoja, fila)` da por hecho que la fila 150
+        # sigue siendo el mismo negocio entre una corrida y la siguiente, y eso
+        # dejó de ser cierto: al volver a mandar los libros en noviembre, de 263
+        # filas de PAGOS solo 106 seguían en su sitio. Con esa llave sola, cada
+        # fila movida entra como venta nueva y se duplica medio libro.
+        #
+        # Por eso manda la llave de negocio —cliente, servicio, fecha y valor—,
+        # que es exactamente la que usa `ventas.repetidas()` para encontrar las
+        # repetidas que ya dejó la primera carga. Si coinciden las cuatro y son
+        # negocios distintos, es la misma venta: no pasa por casualidad.
+        #
+        # Cuenta también la venta ANULADA. Es deliberado: la administradora anuló
+        # 16 ventas repetidas el 21/11, y volver a crearlas porque el Excel las
+        # sigue trayendo desharía su trabajo sin que nadie se entere.
+        if self.db.scalar(select(Negocios.id).where(
+                Negocios.cliente_id == cliente_id,
+                Negocios.servicio_id == servicio_id,
+                Negocios.fecha_venta == a.fecha_venta.date(),
+                Negocios.valor_pactado == pactado).limit(1)):
+            return False
 
         negocio = Negocios(cliente_id=cliente_id, servicio_id=servicio_id,
                            fecha_venta=a.fecha_venta.date(), cantidad_solicitantes=cantidad,

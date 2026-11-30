@@ -1009,7 +1009,7 @@ class Negocios(Base):
         PrimaryKeyConstraint('id', name='negocios_pkey'),
         Index('ix_negocios_anuladas', 'anulada_en', postgresql_where='(anulada_en IS NOT NULL)'),
         Index('ix_negocios_principal', 'negocio_principal_id', postgresql_where='(negocio_principal_id IS NOT NULL)'),
-        Index('ux_negocios_origen', 'origen_archivo', 'origen_hoja', 'origen_fila', postgresql_where='(origen_archivo IS NOT NULL)', unique=True)
+        Index('ux_negocios_origen', 'origen_archivo', 'origen_hoja', 'origen_fila', postgresql_where='(origen_archivo IS NOT NULL)')
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -1150,7 +1150,7 @@ class Casos(Base):
         Index('ix_casos_solicitante', 'solicitante_id'),
         Index('ix_casos_tablero', 'estado_id', 'responsable_id', 'ultima_actividad_en'),
         Index('ux_casos_ds160', 'ds160_hash', postgresql_where='(ds160_hash IS NOT NULL)', unique=True),
-        Index('ux_casos_origen', 'origen_archivo', 'origen_hoja', 'origen_fila', postgresql_where='(origen_archivo IS NOT NULL)', unique=True),
+        Index('ux_casos_origen', 'origen_archivo', 'origen_hoja', 'origen_fila', postgresql_where='(origen_archivo IS NOT NULL)'),
         Index('ux_casos_solicitud_solicitante', 'id_externo', 'solicitante_id', postgresql_where='(id_externo IS NOT NULL)', unique=True)
     )
 
