@@ -335,6 +335,10 @@ TRANSICIONES = [
     ('cita_confirmada',       'preparacion'),
     ('cita_confirmada',       'checklist'),
     ('cita_confirmada',       'busqueda_cita'),      # reprogramación
+    # La entrevista pasa estando aquí. Sin estas dos salidas había que volver a
+    # «preparación» —que es lo que se hace ANTES— para poder decir en qué quedó.
+    ('cita_confirmada',       'esperando_resultado'),  # contestan después
+    ('cita_confirmada',       'con_resultado'),        # se lo dicen en la ventanilla
     ('preparacion',           'checklist'),
     ('preparacion',           'esperando_resultado'),
     ('checklist',             'esperando_resultado'),
@@ -376,6 +380,10 @@ CON_CHECKLIST = {('checklist', 'esperando_resultado'), ('preparacion', 'esperand
 OBLIGATORIOS = {
     ('busqueda_cita', 'cita_confirmada'):     ['cita_fecha', 'sede_id'],
     ('esperando_resultado', 'con_resultado'): ['resultado', 'resultado_fecha'],
+    # El atajo desde la cita exige lo mismo que el camino largo: si no, se
+    # vuelve la puerta por la que entran trámites cerrados sin decir en qué
+    # quedaron, que es justo lo que la exigencia existe para impedir.
+    ('cita_confirmada', 'con_resultado'):     ['resultado', 'resultado_fecha'],
     ('con_resultado', 'finalizado'):          ['resultado'],
 }
 
