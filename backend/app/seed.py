@@ -347,6 +347,38 @@ TRANSICIONES = [
     ('con_resultado',         'entrega_documento'),
     ('con_resultado',         'finalizado'),
     ('entrega_documento',     'finalizado'),
+    # Pausar: se puede desde cualquier estado no final y se vuelve a
+    # cualquiera de ellos. No se asume por donde iba, porque la pausa puede
+    # durar meses y al volver el tramite puede tener que retroceder.
+    ('registrado',              'pausado'),
+    ('esperando_info',          'pausado'),
+    ('info_incompleta',         'pausado'),
+    ('info_en_revision',        'pausado'),
+    ('formulario_elaborando',   'pausado'),
+    ('formulario_enviado',      'pausado'),
+    ('pago_consular_pend',      'pausado'),
+    ('busqueda_cita',           'pausado'),
+    ('cita_confirmada',         'pausado'),
+    ('preparacion',             'pausado'),
+    ('checklist',               'pausado'),
+    ('esperando_resultado',     'pausado'),
+    ('con_resultado',           'pausado'),
+    ('entrega_documento',       'pausado'),
+    ('pausado',               'registrado'),
+    ('pausado',               'esperando_info'),
+    ('pausado',               'info_incompleta'),
+    ('pausado',               'info_en_revision'),
+    ('pausado',               'formulario_elaborando'),
+    ('pausado',               'formulario_enviado'),
+    ('pausado',               'pago_consular_pend'),
+    ('pausado',               'busqueda_cita'),
+    ('pausado',               'cita_confirmada'),
+    ('pausado',               'preparacion'),
+    ('pausado',               'checklist'),
+    ('pausado',               'esperando_resultado'),
+    ('pausado',               'con_resultado'),
+    ('pausado',               'entrega_documento'),
+    ('pausado',               'excepcion'),
 
     # Un trámite se daña TARDE. Hasta aquí solo se podía declarar la excepción
     # en los primeros estados —donde todavía no ha pasado nada— y no desde los
