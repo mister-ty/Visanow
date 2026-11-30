@@ -246,6 +246,9 @@ EN_LA_PANTALLA = {
     'colaboradores': 'decir quien mas trabaja el tramite (RF-020, RF-026)',
     'ventas/repetidas': 'ver la misma venta anotada dos veces (RF-040)',
     '/anular': 'sacar de la cartera la venta repetida (RF-040, RN-01)',
+    "POST('/api/v1/ventas'": 'anotar una venta ya cerrada sin pasar por el embudo (RF-014)',
+    'vence_en_dias': 'ver que vence esta semana (RF-022)',
+    'en_gestion': 'ver lo que esta en manos de VisaNow (RF-022)',
 }
 
 

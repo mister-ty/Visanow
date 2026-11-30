@@ -49,6 +49,26 @@ def ganar(oportunidad_id: int, datos: esq.ConvertirEntrada, request: Request,
     return _salida(db, servicio.obtener(db, n.id))
 
 
+@router.post('/ventas', response_model=esq.VentaSalida, status_code=status.HTTP_201_CREATED)
+def registrar(datos: esq.RegistrarVentaEntrada, request: Request,
+              actor: Usuarios = Depends(requiere('negocios.crear')),
+              db: Session = Depends(get_db)):
+    """Anota una venta que ya se cerró, sin pasar por el embudo (RF-014).
+
+    `/oportunidades/{id}/ganar` es el camino del negocio que se trabaja. Pero
+    la venta que llega cerrada —por referido, por la pauta— obligaba a crear
+    antes una oportunidad que nunca existió, solo para ganarla en el mismo
+    minuto, y eso ensucia el embudo: las métricas de conversión empiezan a
+    contar oportunidades que nadie trabajó.
+
+    Hace lo mismo que ganar: cotiza con la tarifa del día, abre un trámite por
+    persona, atribuye el grupo y causa la comisión.
+    """
+    n = servicio.registrar(db, actor, ip=ip_cliente(request),
+                           **datos.model_dump(exclude_unset=True))
+    return _salida(db, servicio.obtener(db, n.id))
+
+
 # Ojo con el orden: `/ventas/repetidas` va ANTES de `/ventas/{negocio_id}`.
 # FastAPI resuelve por orden de declaración, así que con la variable primero la
 # palabra «repetidas» entra como si fuera un id y la respuesta es un 422 por un

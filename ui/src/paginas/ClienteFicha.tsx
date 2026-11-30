@@ -1,6 +1,7 @@
 import {
   ActionIcon, Alert, Anchor, Badge, Button, Card, Center, Checkbox, Group, Loader, Modal,
-  MultiSelect, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput, Timeline, Title,
+  MultiSelect, NumberInput, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput,
+  Timeline, Title,
   Tooltip,
 } from '@mantine/core'
 import { useForm } from '@mantine/form'
@@ -9,7 +10,8 @@ import { modals } from '@mantine/modals'
 import { notifications } from '@mantine/notifications'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  IconArchive, IconArrowsExchange, IconBrandWhatsapp, IconCalendarEvent, IconEye, IconHistory,
+  IconArchive, IconArrowsExchange, IconBrandWhatsapp, IconCalendarEvent, IconCash, IconEye,
+  IconHistory,
   IconLock, IconMail, IconMessage2, IconPaperclip, IconPencil, IconPhone, IconPlaneDeparture,
   IconPlus, IconUsersGroup,
 } from '@tabler/icons-react'
@@ -55,6 +57,7 @@ export function ClienteFicha() {
   const [moviendo, setMoviendo] = useState<Solicitante | null>(null)
   const [uniendo, setUniendo] = useState<Solicitante | null>(null)
   const [editandoGrupo, setEditandoGrupo] = useState<Grupo | null>(null)
+  const [vendiendo, setVendiendo] = useState(false)
   const catalogosFicha = useCatalogos()
 
   // Una sola consulta trae el cliente, su familia, sus trámites, sus próximas
@@ -117,6 +120,14 @@ export function ClienteFicha() {
           <Text size="sm" c="dimmed">Cliente desde {formatearFechaHora(c.creado_en)}</Text>
         </div>
         <Group>
+          {/* Anotar una venta que ya se cerró, sin pasar por el embudo. La que
+              llega por referido o por la pauta obligaba a crear antes una
+              oportunidad que nunca existió, solo para ganarla en el mismo
+              minuto, y eso ensucia las métricas de conversión. */}
+          {puede('negocios.crear') && (
+            <Button leftSection={<IconCash size={16} />}
+              onClick={() => setVendiendo(true)}>Registrar venta</Button>
+          )}
           {puede('clientes.editar') && (
             <>
               <Button variant="light" leftSection={<IconMessage2 size={16} />}
@@ -326,8 +337,102 @@ export function ClienteFicha() {
         guardado={refrescar} />
       <FormularioUnirPersonas key={uniendo?.id ?? 'ninguna'} conservada={uniendo}
         personas={c.solicitantes} cerrar={() => setUniendo(null)} guardado={refrescar} />
+      <FormularioVenta key={String(vendiendo)} clienteId={clienteId} personas={c.solicitantes}
+        abierto={vendiendo} cerrar={() => setVendiendo(false)} guardado={refrescar} />
     </Stack>
   )
+}
+
+
+/** Anota una venta que ya se cerró (RF-014).
+ *
+ *  No pasa por el embudo a propósito: la venta que llega por referido o por la
+ *  pauta obligaba a crear antes una oportunidad que nunca existió, solo para
+ *  ganarla en el mismo minuto, y con eso las métricas de conversión empiezan a
+ *  contar oportunidades que nadie trabajó.
+ *
+ *  El precio no se escribe: lo calcula la API con la tarifa del día de la
+ *  venta. Acá solo se dice qué se vendió, a quiénes y cuánto se rebajó, que es
+ *  lo mismo que pide ganar una oportunidad.
+ */
+function FormularioVenta({ clienteId, personas, abierto, cerrar, guardado }: {
+  clienteId: number
+  personas: Solicitante[]
+  abierto: boolean
+  cerrar: () => void
+  guardado: () => void
+}) {
+  const navegar = useNavigate()
+  const catalogos = useCatalogos()
+  const [servicio, setServicio] = useState<string | null>(null)
+  const [pais, setPais] = useState<string | null>(null)
+  const [fecha, setFecha] = useState(new Date().toLocaleDateString('en-CA',
+    { timeZone: 'America/Bogota' }))
+  const [descuento, setDescuento] = useState<number | string>('')
+  const [viajan, setViajan] = useState<string[]>([])
+  const [abrirTramites, setAbrirTramites] = useState(true)
+  const [observaciones, setObservaciones] = useState('')
+
+  const crear = useMutation({
+    mutationFn: () => exigir(api.POST('/api/v1/ventas', {
+      body: {
+        cliente_id: clienteId,
+        servicio_id: Number(servicio),
+        ...(pais ? { pais_id: Number(pais) } : {}),
+        ...(fecha ? { fecha_venta: fecha } : {}),
+        descuento: Number(descuento) || 0,
+        ...(viajan.length ? { solicitantes_ids: viajan.map(Number) } : {}),
+        ...(observaciones ? { observaciones } : {}),
+        abrir_tramites: abrirTramites,
+      },
+    })),
+    onSuccess: (v) => {
+      notifications.show({
+        color: 'teal', title: 'Venta registrada',
+        message: `${formatearPesos(v.valor_pactado)} · ${v.casos.length} trámite(s) abierto(s)`,
+      })
+      guardado(); cerrar()
+      navegar('/pagos')
+    },
+    onError: (e) => mostrarError(e, 'No se pudo registrar la venta'),
+  })
+
+  return (
+    <Modal opened={abierto} onClose={cerrar} title="Registrar una venta ya cerrada" size="lg">
+      <Stack>
+        <Text size="sm" c="dimmed">
+          Para la venta que llega cerrada, sin pasar por el embudo. El precio lo calcula el
+          sistema con la tarifa del día que se indique.
+        </Text>
+        <Select label="Servicio" searchable required value={servicio}
+          data={aSelect(catalogos.data?.servicios)}
+          onChange={(v) => setServicio(v === null ? null : String(v))} />
+        <Group grow>
+          <Select label="País de la visa" searchable clearable value={pais}
+            description="Si no se dice, el del servicio"
+            data={aSelect(catalogos.data?.paises)}
+            onChange={(v) => setPais(v === null ? null : String(v))} />
+          <TextInput type="date" label="Fecha de la venta" value={fecha}
+            description="Decide con qué tarifa se cotiza"
+            onChange={(e) => setFecha(e.currentTarget.value)} />
+        </Group>
+        <NumberInput label="Descuento" value={descuento} min={0} thousandSeparator="."
+          decimalSeparator="," prefix="$ "
+          onChange={(v) => setDescuento(typeof v === 'bigint' ? Number(v) : v)} />
+        <MultiSelect label="¿Quiénes viajan?" value={viajan} onChange={setViajan}
+          description="Si no se dice, todas las personas del cliente"
+          data={personas.map((p) => ({ value: String(p.id), label: p.nombre }))} />
+        <Checkbox label="Abrir un trámite por cada persona que viaja" checked={abrirTramites}
+          onChange={(e) => setAbrirTramites(e.currentTarget.checked)} />
+        <Textarea label="Observaciones" value={observaciones}
+          onChange={(e) => setObservaciones(e.currentTarget.value)} />
+        <Group justify="flex-end">
+          <Button variant="default" onClick={cerrar}>Cancelar</Button>
+          <Button disabled={!servicio} loading={crear.isPending}
+            onClick={() => crear.mutate()}>Registrar venta</Button>
+        </Group>
+      </Stack>
+    </Modal>)
 }
 
 /** Un id de catálogo no le dice nada a nadie: se muestra el nombre. */

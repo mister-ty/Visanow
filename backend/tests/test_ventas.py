@@ -7,7 +7,7 @@ otra época de precios.
 """
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from app.models.esquema import Paises, Servicios
 from tests.conftest import entrar
@@ -297,3 +297,84 @@ def test_una_venta_a_una_persona_suelta_no_se_le_atribuye_a_ningun_grupo(
     r = cliente.post(f'/api/v1/oportunidades/{lead["id"]}/ganar', headers=cab, json={})
     assert r.status_code == 201, r.text
     assert db.get(Negocios, r.json()['id']).grupo_id is None
+
+
+# --------------------------------- anotar una venta que ya se cerró (RF-014)
+
+def test_una_venta_que_llega_cerrada_se_anota_sin_inventar_una_oportunidad(
+        cliente, comercial, familia, db):
+    """La mitad de las ventas no se trabajan por el embudo: llegan cerradas,
+    por referido o por la pauta. Para anotarlas había que crear antes una
+    oportunidad que nunca existió y ganarla en el mismo minuto, y eso ensucia
+    el embudo: las métricas de conversión cuentan oportunidades que nadie
+    trabajó."""
+    from app.models.esquema import Oportunidades
+
+    cab, p = comercial
+    antes = db.scalar(select(func.count()).select_from(Oportunidades))
+
+    r = cliente.post('/api/v1/ventas', headers=cab, json={
+        'cliente_id': familia, 'servicio_id': servicio_id(db, 'adelantos'),
+        'pais_id': db.scalar(select(Paises.id).where(Paises.iso2 == 'US'))})
+    assert r.status_code == 201, r.text
+    venta = r.json()
+
+    assert venta['oportunidad_id'] is None, 'no se inventó ninguna oportunidad'
+    assert db.scalar(select(func.count()).select_from(Oportunidades)) == antes, (
+        'el embudo no se puede ensuciar con oportunidades que nadie trabajó')
+    assert venta['vendedor_id'] == p.u.id, 'el vendedor por omisión es quien la registra'
+
+
+def test_la_venta_directa_hace_lo_mismo_que_ganar(cliente, comercial, familia, db):
+    """El cuerpo es compartido a propósito. Si fueran dos caminos separados,
+    cada regla nueva habría que acordarse de ponerla en los dos, y es el olvido
+    que no se nota hasta que los informes no cuadran."""
+    from app.models.esquema import Grupos, Negocios
+
+    cab, _ = comercial
+    pais = db.scalar(select(Paises.id).where(Paises.iso2 == 'US'))
+    r = cliente.post('/api/v1/ventas', headers=cab, json={
+        'cliente_id': familia, 'servicio_id': servicio_id(db, 'adelantos'), 'pais_id': pais})
+    venta = r.json()
+
+    # Precio con la tarifa del día, igual que al ganar
+    assert venta['valor_pactado'] == 1700000, 'la tarifa de tres personas'
+    # Un trámite por persona que viaja (RF-014)
+    assert len(venta['casos']) == 3
+    # Y la venta sabe de qué familia es (RF-004)
+    grupo = db.scalar(select(Grupos.id).where(Grupos.cliente_contacto_id == familia))
+    assert db.get(Negocios, venta['id']).grupo_id == grupo
+
+
+def test_la_venta_directa_causa_su_comision(cliente, comercial, familia, db):
+    """La comisión nace provisional y se gana cuando el cliente termina de pagar
+    (D-03). Si este camino no la causara, las ventas anotadas directo no le
+    pagarían comisión a nadie y nadie se enteraría."""
+    from app.models.esquema import Comisiones
+
+    cab, _ = comercial
+    r = cliente.post('/api/v1/ventas', headers=cab, json={
+        'cliente_id': familia, 'servicio_id': servicio_id(db, 'adelantos'),
+        'pais_id': db.scalar(select(Paises.id).where(Paises.iso2 == 'US'))})
+    assert r.status_code == 201, r.text
+
+    comision = db.scalar(select(func.count()).select_from(Comisiones)
+                         .where(Comisiones.negocio_id == r.json()['id']))
+    assert comision == 1, 'la venta directa no causó comisión'
+
+
+def test_la_venta_directa_tambien_se_puede_anotar_sin_abrir_tramites(
+        cliente, comercial, familia, db):
+    cab, _ = comercial
+    r = cliente.post('/api/v1/ventas', headers=cab, json={
+        'cliente_id': familia, 'servicio_id': servicio_id(db, 'adelantos'),
+        'abrir_tramites': False})
+    assert r.status_code == 201 and r.json()['casos'] == []
+
+
+def test_anotar_una_venta_directa_no_lo_hace_cualquiera(cliente, usuario, familia, db):
+    """Crear ventas mueve plata: exige `negocios.crear`, igual que ganar."""
+    cab = entrar(cliente, usuario('operaciones'))
+    r = cliente.post('/api/v1/ventas', headers=cab, json={
+        'cliente_id': familia, 'servicio_id': servicio_id(db, 'adelantos')})
+    assert r.status_code == 403

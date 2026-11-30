@@ -43,6 +43,21 @@ class ConvertirEntrada(BaseModel):
                                  description='Abre un trámite por persona que viaja (RF-014)')
 
 
+class RegistrarVentaEntrada(ConvertirEntrada):
+    """Una venta que ya se cerró, anotada sin pasar por el embudo (RF-014).
+
+    Hereda de `ConvertirEntrada` a propósito: son la misma venta y tienen que
+    pedir lo mismo. Lo único que cambia es de dónde salen el cliente y el
+    vendedor, que aquí se dicen y allá vienen de la oportunidad.
+    """
+    cliente_id: int
+    servicio_id: int = Field(description='Acá sí es obligatorio: no hay oportunidad de dónde '
+                                         'sacarlo')
+    vendedor_id: int | None = Field(default=None,
+                                    description='Si no se dice, quien la registra')
+    canal_id: int | None = Field(default=None, description='Por dónde llegó el cliente')
+
+
 class CasoDeVenta(BaseModel):
     id: int
     solicitante_id: int

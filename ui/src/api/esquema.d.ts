@@ -2713,6 +2713,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ventas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Registrar
+         * @description Anota una venta que ya se cerró, sin pasar por el embudo (RF-014).
+         *
+         *     `/oportunidades/{id}/ganar` es el camino del negocio que se trabaja. Pero
+         *     la venta que llega cerrada —por referido, por la pauta— obligaba a crear
+         *     antes una oportunidad que nunca existió, solo para ganarla en el mismo
+         *     minuto, y eso ensucia el embudo: las métricas de conversión empiezan a
+         *     contar oportunidades que nadie trabajó.
+         *
+         *     Hace lo mismo que ganar: cotiza con la tarifa del día, abre un trámite por
+         *     persona, atribuye el grupo y causa la comisión.
+         */
+        post: operations["registrar_api_v1_ventas_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ventas/repetidas": {
         parameters: {
             query?: never;
@@ -5670,6 +5699,59 @@ export interface components {
              * @description Lo que este usuario puede exportar
              */
             recursos: string[];
+        };
+        /**
+         * RegistrarVentaEntrada
+         * @description Una venta que ya se cerró, anotada sin pasar por el embudo (RF-014).
+         *
+         *     Hereda de `ConvertirEntrada` a propósito: son la misma venta y tienen que
+         *     pedir lo mismo. Lo único que cambia es de dónde salen el cliente y el
+         *     vendedor, que aquí se dicen y allá vienen de la oportunidad.
+         */
+        RegistrarVentaEntrada: {
+            /**
+             * Servicio Id
+             * @description Acá sí es obligatorio: no hay oportunidad de dónde sacarlo
+             */
+            servicio_id: number;
+            /** Personas */
+            personas?: number | null;
+            /**
+             * Descuento
+             * @default 0
+             */
+            descuento: number;
+            /** Valor Pactado */
+            valor_pactado?: number | null;
+            /** Fecha Venta */
+            fecha_venta?: string | null;
+            /**
+             * Solicitantes Ids
+             * @description Quiénes viajan. Si no se dice, todas las personas del cliente
+             */
+            solicitantes_ids?: number[] | null;
+            /** Pais Id */
+            pais_id?: number | null;
+            /** Observaciones */
+            observaciones?: string | null;
+            /**
+             * Abrir Tramites
+             * @description Abre un trámite por persona que viaja (RF-014)
+             * @default true
+             */
+            abrir_tramites: boolean;
+            /** Cliente Id */
+            cliente_id: number;
+            /**
+             * Vendedor Id
+             * @description Si no se dice, quien la registra
+             */
+            vendedor_id?: number | null;
+            /**
+             * Canal Id
+             * @description Por dónde llegó el cliente
+             */
+            canal_id?: number | null;
         };
         /** RegistroSalida */
         RegistroSalida: {
@@ -11111,6 +11193,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ConvertirEntrada"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VentaSalida"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    registrar_api_v1_ventas_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistrarVentaEntrada"];
             };
         };
         responses: {

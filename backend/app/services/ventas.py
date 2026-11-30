@@ -175,8 +175,70 @@ def convertir(db: Session, actor: Usuarios, oportunidad_id: int, *, servicio_id:
     if not servicio_id:
         raise Invalido('Diga qué servicio se vendió: la oportunidad no lo tiene registrado.')
 
+    negocio = _crear_venta(
+        db, actor, cliente_id=o.cliente_id, servicio_id=servicio_id, oportunidad_id=o.id,
+        vendedor_id=o.asesor_id, canal_id=o.canal_id, pais_id=pais_id or o.pais_id,
+        personas=personas, descuento=descuento, valor_pactado=valor_pactado,
+        fecha_venta=fecha_venta, solicitantes_ids=solicitantes_ids,
+        observaciones=observaciones, abrir_tramites=abrir_tramites, ip=ip)
+
+    # Se gana después de crear la venta: si algo falla arriba, la oportunidad
+    # sigue abierta y se puede reintentar sin quedar en un estado a medias.
+    serv_oportunidades.mover(db, actor, oportunidad_id, codigo_destino='ganado', ip=ip)
+    # La comisión nace provisional: se gana de verdad cuando el cliente termina
+    # de pagar (D-03, 03/10/2026). Si la venta no tiene vendedor, no pasa nada.
+    comisiones.registrar(db, actor, negocio.id, ip=ip)
+    db.refresh(negocio)
+    return negocio
+
+
+def registrar(db: Session, actor: Usuarios, *, cliente_id: int, servicio_id: int,
+              personas: int | None = None, descuento: float = 0.0,
+              valor_pactado: float | None = None, fecha_venta: dt.date | None = None,
+              solicitantes_ids: list[int] | None = None, pais_id: int | None = None,
+              vendedor_id: int | None = None, canal_id: int | None = None,
+              observaciones: str | None = None,
+              abrir_tramites: bool = True, ip: str | None = None) -> Negocios:
+    """Anota una venta que ya se cerró, sin pasar por el embudo (RF-014).
+
+    El camino de `convertir` es el del negocio que se trabaja: se crea la
+    oportunidad, se le hace seguimiento y se gana. Pero la mitad de las ventas
+    no se trabajan así —llegan cerradas, por referido o por la pauta— y para
+    anotarlas había que inventar primero una oportunidad que nunca existió, solo
+    para ganarla en el mismo minuto. Eso ensucia el embudo: las métricas de
+    conversión empiezan a contar oportunidades que nadie trabajó.
+
+    Hace exactamente lo mismo que ganar —cotiza con la tarifa del día, abre un
+    trámite por persona, atribuye el grupo y causa la comisión— y lo único que
+    no hace es tocar el embudo.
+    """
+    negocio = _crear_venta(
+        db, actor, cliente_id=cliente_id, servicio_id=servicio_id, oportunidad_id=None,
+        vendedor_id=vendedor_id or actor.id, canal_id=canal_id, pais_id=pais_id,
+        personas=personas, descuento=descuento, valor_pactado=valor_pactado,
+        fecha_venta=fecha_venta, solicitantes_ids=solicitantes_ids,
+        observaciones=observaciones, abrir_tramites=abrir_tramites, ip=ip)
+    comisiones.registrar(db, actor, negocio.id, ip=ip)
+    db.refresh(negocio)
+    return negocio
+
+
+def _crear_venta(db: Session, actor: Usuarios, *, cliente_id: int, servicio_id: int,
+                 oportunidad_id: int | None, vendedor_id: int | None, canal_id: int | None,
+                 pais_id: int | None, personas: int | None, descuento: float,
+                 valor_pactado: float | None, fecha_venta: dt.date | None,
+                 solicitantes_ids: list[int] | None, observaciones: str | None,
+                 abrir_tramites: bool, ip: str | None) -> Negocios:
+    """El cuerpo que comparten ganar una oportunidad y anotar una venta directa.
+
+    Está aparte para que las dos hagan lo MISMO. Cuando eran dos caminos
+    separados, cualquier regla que se agregara a uno —la atribución del grupo,
+    el trámite por persona, la comisión provisional— había que acordarse de
+    agregarla al otro, y es justo el tipo de olvido que no se nota hasta que los
+    informes de los dos no cuadran.
+    """
     viajan = ([db.get(Solicitantes, i) for i in solicitantes_ids] if solicitantes_ids
-              else _personas_del_cliente(db, o.cliente_id))
+              else _personas_del_cliente(db, cliente_id))
     viajan = [s for s in viajan if s is not None]
     if abrir_tramites and not viajan:
         raise Invalido('Registre al menos una persona que viaja antes de convertir la venta. '
@@ -202,13 +264,14 @@ def convertir(db: Session, actor: Usuarios, oportunidad_id: int, *, servicio_id:
     grupos_que_viajan = {s.grupo_id for s in viajan if s.grupo_id}
     grupo_id = grupos_que_viajan.pop() if len(grupos_que_viajan) == 1 else None
 
-    negocio = Negocios(cliente_id=o.cliente_id, oportunidad_id=o.id, servicio_id=servicio_id,
+    negocio = Negocios(cliente_id=cliente_id, oportunidad_id=oportunidad_id,
+                       servicio_id=servicio_id,
                        grupo_id=grupo_id,
                        fecha_venta=fecha, cantidad_solicitantes=cantidad,
                        valor_lista=Decimal(str(cot.valor_lista)),
                        descuento=Decimal(str(cot.descuento)),
                        valor_pactado=Decimal(str(cot.valor_pactado)),
-                       moneda=cot.moneda, vendedor_id=o.asesor_id, canal_id=o.canal_id,
+                       moneda=cot.moneda, vendedor_id=vendedor_id, canal_id=canal_id,
                        observaciones=observaciones)
     db.add(negocio)
     db.flush()
@@ -217,13 +280,13 @@ def convertir(db: Session, actor: Usuarios, oportunidad_id: int, *, servicio_id:
     if abrir_tramites:
         estado = db.scalar(select(EstadosOperativos)
                            .where(EstadosOperativos.codigo == ESTADO_CASO_INICIAL))
-        destino = pais_id or o.pais_id or db.get(Servicios, servicio_id).pais_id
+        destino = pais_id or db.get(Servicios, servicio_id).pais_id
         if destino is None:
-            raise Invalido('Diga a qué país es la visa: ni la oportunidad ni el servicio lo dicen.',
+            raise Invalido('Diga a qué país es la visa: el servicio vendido no lo dice.',
                            codigo='falta_pais')
         for s in viajan:
             caso = Casos(solicitante_id=s.id, pais_id=destino, estado_id=estado.id,
-                         fuente='manual', negocio_id=negocio.id, responsable_id=o.asesor_id,
+                         fuente='manual', negocio_id=negocio.id, responsable_id=vendedor_id,
                          proxima_accion='Pedir documentos al cliente',
                          ultima_actividad_en=dt.datetime.now(BOGOTA))
             db.add(caso)
@@ -235,14 +298,6 @@ def convertir(db: Session, actor: Usuarios, oportunidad_id: int, *, servicio_id:
     auditar(db, operacion='insert', entidad='negocios', usuario_id=actor.id, entidad_id=negocio.id,
             despues=instantanea(negocio) | {'casos_creados': len(casos)}, ip=ip)
     db.commit()
-
-    # Se gana después de crear la venta: si algo falla arriba, la oportunidad
-    # sigue abierta y se puede reintentar sin quedar en un estado a medias.
-    serv_oportunidades.mover(db, actor, oportunidad_id, codigo_destino='ganado', ip=ip)
-    # La comisión nace provisional: se gana de verdad cuando el cliente termina
-    # de pagar (D-03, 03/10/2026). Si la venta no tiene vendedor, no pasa nada.
-    comisiones.registrar(db, actor, negocio.id, ip=ip)
-    db.refresh(negocio)
     return negocio
 
 
