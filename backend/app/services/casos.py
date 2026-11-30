@@ -56,9 +56,23 @@ RESULTADOS = ('aprobada', 'negada', 'proceso_administrativo', 'cancelado', 'no_c
 #: persona aquí y parte llega de allá.
 FUENTES = ('manual', 'saas', 'hibrido')
 NIVELES_RIESGO = ('ninguno', 'bajo', 'medio', 'alto')
-#: Cómo se ordena el tablero. Son las dos preguntas distintas de RF-022: cuánto
-#: lleva el trámite sin moverse, y cuánto lleva abierto.
-ORDENES = ('quieto', 'antiguedad')
+#: Cómo se ordena el tablero. Las dos primeras son las preguntas de RF-022:
+#: cuánto lleva el trámite sin moverse, y cuánto lleva abierto. La tercera es
+#: con la que se arma el día —«¿qué toca hoy?»— y faltaba: el dato estaba
+#: guardado en cada trámite y no se podía ordenar ni filtrar por él, así que
+#: para saber qué vencía esta semana había que abrirlos de uno en uno.
+ORDENES = ('quieto', 'antiguedad', 'proxima')
+
+#: Los estados en los que la pelota la tiene VisaNow, no el cliente ni el
+#: consulado. Es la pregunta «¿qué está en gestión ahora mismo?», que antes
+#: obligaba a marcar los estados uno por uno y a acordarse de cuáles eran.
+#:
+#: Quedan fuera a propósito los de espera: «registrado», «esperando info» e
+#: «info incompleta» esperan al cliente, y «cita confirmada» y «esperando
+#: resultado» esperan al consulado. Mezclarlos es lo que hace que la lista de
+#: pendientes no sirva para repartir el trabajo del día.
+EN_GESTION = ('info_en_revision', 'formulario_elaborando', 'formulario_enviado',
+              'pago_consular_pend', 'busqueda_cita', 'preparacion', 'checklist')
 
 CAMPOS_CASO = ('pais_id', 'tipo_visa_id', 'modalidad_id', 'sede_id', 'responsable_id', 'negocio_id',
                'proxima_accion', 'proxima_accion_fecha', 'id_externo', 'fuente')
@@ -399,6 +413,7 @@ def listar(db: Session, *, actor: Usuarios | None = None, estado: str | None = N
            desde: date | None = None, hasta: date | None = None,
            antiguedad_min: int | None = None, sin_asignar: bool = False,
            sin_venta: bool = False, incluir_finalizados: bool = False,
+           en_gestion: bool = False, vence_en_dias: int | None = None,
            texto: str | None = None, orden: str = 'quieto',
            pagina: int = 1, tamano: int = 50) -> tuple[int, list[Casos]]:
     """El tablero operativo por las siete dimensiones de RF-022.
@@ -459,6 +474,15 @@ def listar(db: Session, *, actor: Usuarios | None = None, estado: str | None = N
         consulta = consulta.where(_dia_bogota(Casos.creado_en) <= hasta)
     if antiguedad_min:
         consulta = consulta.where(Casos.creado_en <= ahora - timedelta(days=antiguedad_min))
+    if en_gestion:
+        consulta = consulta.where(EstadosOperativos.codigo.in_(EN_GESTION))
+    if vence_en_dias is not None:
+        # «¿Qué toca esta semana?». Un trámite sin fecha de próxima acción no
+        # vence nunca, así que queda fuera: meterlo aquí haría que la lista de
+        # lo urgente trajera justo lo que nadie programó.
+        consulta = consulta.where(
+            Casos.proxima_accion_fecha.isnot(None),
+            Casos.proxima_accion_fecha <= _hoy(ahora) + timedelta(days=vence_en_dias))
     if texto := (texto or '').strip():
         consulta = consulta.where(or_(
             Solicitantes.nombre_busqueda.like(func.lower(func.sin_tildes(f'%{texto}%'))),
@@ -469,7 +493,13 @@ def listar(db: Session, *, actor: Usuarios | None = None, estado: str | None = N
     # Los dos órdenes del requisito: el más quieto primero, o el que lleva más
     # tiempo abierto primero. El id desempata para que dos páginas seguidas no
     # puedan repetir ni saltarse una fila.
-    por = Casos.creado_en if orden == 'antiguedad' else Casos.ultima_actividad_en
+    if orden == 'proxima':
+        # Lo que vence antes, primero. Y los que no tienen fecha, al final: un
+        # trámite sin próxima acción programada no es urgente, es que nadie le
+        # puso fecha, y ponerlo arriba taparía justo lo que sí vence hoy.
+        por = Casos.proxima_accion_fecha.asc().nullslast()
+    else:
+        por = Casos.creado_en if orden == 'antiguedad' else Casos.ultima_actividad_en
     filas = db.scalars(consulta.order_by(por, Casos.id)
                        .offset((pagina - 1) * tamano).limit(tamano)).unique().all()
     return total, list(filas)

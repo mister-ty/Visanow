@@ -25,13 +25,26 @@ const RIESGOS = [
   { value: 'bajo', label: 'Bajo' },
 ]
 
-/** Las dos preguntas distintas del tablero. «Quieto» es cuánto lleva sin
- *  moverse —si se le olvidó a alguien— y «antigüedad» cuánto lleva abierto —si
- *  nos estamos demorando—. Un trámite de hace cinco meses que se movió ayer no
- *  es un trámite quieto, y antes el tablero solo sabía responder la primera. */
+/** Las tres preguntas distintas del tablero. «Quieto» es cuánto lleva sin
+ *  moverse —si se le olvidó a alguien—, «antigüedad» cuánto lleva abierto —si
+ *  nos estamos demorando— y «próxima» con qué se arma el día. Un trámite de
+ *  hace cinco meses que se movió ayer no es un trámite quieto.
+ *
+ *  La tercera faltaba y es la que se usa todos los días: cada trámite guarda su
+ *  próxima acción y la fecha en que toca, pero no se podía ordenar por ahí, así
+ *  que «¿qué vence esta semana?» se contestaba abriendo trámites de uno en uno. */
 const ORDENES = [
+  { value: 'proxima', label: 'Lo que vence primero' },
   { value: 'quieto', label: 'Los más quietos primero' },
   { value: 'antiguedad', label: 'Los que llevan más tiempo abiertos' },
+]
+
+/** «Vence en N días» siempre trae lo ya vencido: es lo primero que hay que
+ *  mirar, no lo que se deja fuera. */
+const VENCIMIENTOS = [
+  { value: '0', label: 'Vencido o para hoy' },
+  { value: '7', label: 'Esta semana' },
+  { value: '30', label: 'Este mes' },
 ]
 
 /** Tablero operativo (RF-022) por las siete dimensiones del requisito: estado,
@@ -52,9 +65,12 @@ export function Casos() {
   const [orden, setOrden] = useState<string>('quieto')
   const [sinAsignar, setSinAsignar] = useState(false)
   const [finalizados, setFinalizados] = useState(false)
+  const [enGestion, setEnGestion] = useState(false)
+  const [vence, setVence] = useState<string | null>(null)
 
   const [pagina, setPagina] = usePagina([estado, busqueda, responsable, pais, servicio,
-                                         riesgo, desde, hasta, sinAsignar, finalizados, orden])
+                                         riesgo, desde, hasta, sinAsignar, finalizados, orden,
+                                         enGestion, vence])
   const filtros = {
     ...(estado ? { estado } : {}),
     ...(busqueda ? { texto: busqueda } : {}),
@@ -64,16 +80,19 @@ export function Casos() {
     ...(riesgo ? { riesgo: riesgo as 'alto' } : {}),
     ...(desde ? { desde } : {}),
     ...(hasta ? { hasta } : {}),
+    ...(vence !== null ? { vence_en_dias: Number(vence) } : {}),
     sin_asignar: sinAsignar,
     incluir_finalizados: finalizados,
+    en_gestion: enGestion,
     orden: orden as 'quieto',
     pagina, tamano: TAMANO_PAGINA,
   }
   const hayFiltros = Boolean(estado || texto || responsable || pais || servicio || riesgo
-    || desde || hasta || sinAsignar || finalizados)
+    || desde || hasta || sinAsignar || finalizados || enGestion || vence !== null)
   const limpiar = () => {
     setEstado(null); setTexto(''); setResponsable(null); setPais(null); setServicio(null)
     setRiesgo(null); setDesde(''); setHasta(''); setSinAsignar(false); setFinalizados(false)
+    setEnGestion(false); setVence(null)
   }
 
   const resumen = useQuery({
@@ -128,8 +147,16 @@ export function Casos() {
           onChange={(e) => setDesde(e.currentTarget.value)} />
         <TextInput type="date" label="Entró hasta" value={hasta}
           onChange={(e) => setHasta(e.currentTarget.value)} />
+        <Select label="Vence" w={190} clearable value={vence} data={VENCIMIENTOS}
+          placeholder="Cuándo toca" onChange={(v) => setVence(aTexto(v))} />
         <Select label="Orden" w={260} data={ORDENES} value={orden} allowDeselect={false}
           onChange={(v) => v && setOrden(String(v))} />
+        {/* «En gestión» deja fuera lo que espera al cliente o al consulado. Sin
+            esto la lista de pendientes no sirve para repartir el trabajo del
+            día: sale igual de pendiente el que espera respuesta del consulado,
+            donde no hay nada que hacer, que el que tiene el formulario a medias. */}
+        <Switch label="En gestión" checked={enGestion} mb={8}
+          onChange={(e) => setEnGestion(e.currentTarget.checked)} />
         <Switch label="Sin responsable" checked={sinAsignar} mb={8}
           onChange={(e) => setSinAsignar(e.currentTarget.checked)} />
         <Switch label="Incluir finalizados" checked={finalizados} mb={8}

@@ -10,7 +10,7 @@ EstadoCita = Literal['pendiente', 'programada', 'confirmada', 'reprogramada', 'r
 NivelRiesgo = Literal['ninguno', 'bajo', 'medio', 'alto']
 #: Las dos preguntas distintas del tablero: qué lleva más tiempo sin moverse y
 #: qué lleva más tiempo abierto.
-OrdenTablero = Literal['quieto', 'antiguedad']
+OrdenTablero = Literal['quieto', 'antiguedad', 'proxima']
 
 COLABORADORES = Field(default_factory=list,
                       description='Los demás que trabajan el trámite (RF-026). El responsable '

@@ -41,7 +41,14 @@ def listar(estado: str | None = None, responsable_id: int | None = None,
            antiguedad_min: int | None = Query(default=None, ge=0,
                                               description='Lleva abierto al menos estos días'),
            sin_asignar: bool = False, sin_venta: bool = False,
-           incluir_finalizados: bool = False, texto: str | None = None,
+           incluir_finalizados: bool = False,
+           en_gestion: bool = Query(default=False,
+                                    description='Solo los que están en manos de VisaNow, '
+                                                'no esperando al cliente ni al consulado'),
+           vence_en_dias: int | None = Query(default=None, ge=0,
+                                             description='La próxima acción vence dentro de '
+                                                         'estos días (0 = hoy o antes)'),
+           texto: str | None = None,
            orden: esq.OrdenTablero = 'quieto', pagina: Pagina = 1, tamano: Tamano = 50,
            actor: Usuarios = Depends(requiere('casos.ver')), db: Session = Depends(get_db)):
     """Tablero operativo (RF-022) por las siete dimensiones del requisito: estado,
@@ -60,7 +67,9 @@ def listar(estado: str | None = None, responsable_id: int | None = None,
                                    servicio_id=servicio_id, fuente=fuente, riesgo_nivel=riesgo,
                                    desde=desde, hasta=hasta, antiguedad_min=antiguedad_min,
                                    sin_asignar=sin_asignar, sin_venta=sin_venta,
-                                   incluir_finalizados=incluir_finalizados, texto=texto,
+                                   incluir_finalizados=incluir_finalizados,
+                                   en_gestion=en_gestion, vence_en_dias=vence_en_dias,
+                                   texto=texto,
                                    orden=orden, pagina=pagina, tamano=tamano)
     return esq.PaginaCasos(total=total, pagina=pagina, tamano=tamano,
                            items=[_salida(db, c) for c in filas])

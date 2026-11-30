@@ -6828,8 +6828,12 @@ export interface operations {
                 sin_asignar?: boolean;
                 sin_venta?: boolean;
                 incluir_finalizados?: boolean;
+                /** @description Solo los que están en manos de VisaNow, no esperando al cliente ni al consulado */
+                en_gestion?: boolean;
+                /** @description La próxima acción vence dentro de estos días (0 = hoy o antes) */
+                vence_en_dias?: number | null;
                 texto?: string | null;
-                orden?: "quieto" | "antiguedad";
+                orden?: "quieto" | "antiguedad" | "proxima";
                 /** @description Número de página, desde 1. */
                 pagina?: number;
                 /** @description Filas por página, hasta 200. Para llevarse el listado completo está la exportación. */
