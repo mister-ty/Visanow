@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -118,3 +119,74 @@ class AnularVentaEntrada(BaseModel):
     motivo: str = Field(min_length=3, max_length=400,
                         description='Qué cambió y por qué: es lo que explica el movimiento '
                                     'en los totales del mes')
+
+
+# ------------------------------- importar ventas desde la hoja PAGOS (RF-014)
+
+class FilaPagosEntrada(BaseModel):
+    """Una fila de la hoja PAGOS, ya leída por la pantalla.
+
+    Llega leída en el navegador y no como archivo a propósito: las hojas
+    ADELANTOS y CLIENTES GENERAL del mismo libro traen una columna CONTRASEÑA
+    con las claves de los portales consulares en texto plano, y por D-09 eso no
+    entra al sistema ni de paso. Si se subiera el libro entero, esas claves
+    quedarían en el disco del servidor aunque nunca se leyeran.
+    """
+    fila: int = Field(ge=1, description='La fila del Excel, para poder volver a ella')
+    cliente: str | None = None
+    servicio: str | None = None
+    cantidad: float | None = None
+    valor: float | None = None
+    fecha: str | None = None
+    abonos: list[tuple[str | None, float | None]] = []
+    vendedor: str | None = None
+    medio: str | None = None
+    banco: str | None = None
+
+
+class ImportarVentasEntrada(BaseModel):
+    filas: list[FilaPagosEntrada] = Field(min_length=1, max_length=5000)
+    archivo: str | None = Field(default=None, max_length=200)
+
+
+class DatosFilaPagos(BaseModel):
+    """Lo que se guardó de la fila. Va descrito y no como `dict` suelto para que
+    la pantalla pueda mostrarlo sin adivinar: con un diccionario sin forma, el
+    tipo que se genera para el frontend es `{}` y acceder a `cliente` no
+    compila."""
+    cliente: str | None = None
+    servicio: str | None = None
+    cantidad: float | None = None
+    valor: float | None = None
+    fecha: str | None = None
+    abonos: list[tuple[str | None, float | None]] = []
+    vendedor: str | None = None
+    medio: str | None = None
+    banco: str | None = None
+
+
+class FilaImportada(BaseModel):
+    fila_numero: int
+    resultado: Literal['nuevo', 'actualizado', 'sin_cambio', 'conflicto', 'rechazado']
+    detalle: str | None
+    datos: DatosFilaPagos
+
+
+class ImportacionVentasSalida(BaseModel):
+    id: int
+    archivo_nombre: str | None
+    filas_totales: int
+    nuevos: int
+    sin_cambios: int
+    rechazados: int
+    estado: str
+    iniciada_en: datetime
+    aplicada_en: datetime | None
+    filas: list[FilaImportada] = []
+
+
+class AplicarVentasSalida(BaseModel):
+    importacion_id: int
+    ventas: int
+    clientes_nuevos: int
+    saltadas: int = Field(description='Las que ya existían al momento de aplicar')

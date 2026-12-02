@@ -2742,6 +2742,101 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ventas/importar/previsualizar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Importar Previsualizar
+         * @description Clasifica la hoja PAGOS sin tocar una sola venta (RF-014).
+         *
+         *     Dice, fila por fila, cuál entraría, cuál ya está y cuál no se puede leer.
+         *     Nada cambia hasta que alguien aplique: cargar ventas mueve plata y la
+         *     cartera es el número con el que se decide a quién se le cobra.
+         */
+        post: operations["importar_previsualizar_api_v1_ventas_importar_previsualizar_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ventas/importar/{importacion_id}/aplicar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Importar Aplicar
+         * @description Crea las ventas que la previsualización marcó como nuevas.
+         */
+        post: operations["importar_aplicar_api_v1_ventas_importar__importacion_id__aplicar_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ventas/importar/{importacion_id}/descartar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Importar Descartar */
+        post: operations["importar_descartar_api_v1_ventas_importar__importacion_id__descartar_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ventas/importar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Importar Listar */
+        get: operations["importar_listar_api_v1_ventas_importar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ventas/importar/{importacion_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Importar Detalle */
+        get: operations["importar_detalle_api_v1_ventas_importar__importacion_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ventas/repetidas": {
         parameters: {
             query?: never;
@@ -3001,6 +3096,20 @@ export interface components {
             por_vincular: number;
             /** Saltados */
             saltados: number;
+        };
+        /** AplicarVentasSalida */
+        AplicarVentasSalida: {
+            /** Importacion Id */
+            importacion_id: number;
+            /** Ventas */
+            ventas: number;
+            /** Clientes Nuevos */
+            clientes_nuevos: number;
+            /**
+             * Saltadas
+             * @description Las que ya existían al momento de aplicar
+             */
+            saltadas: number;
         };
         /** AsignarPago */
         AsignarPago: {
@@ -3967,6 +4076,39 @@ export interface components {
              */
             fecha_pactada: string;
         };
+        /**
+         * DatosFilaPagos
+         * @description Lo que se guardó de la fila. Va descrito y no como `dict` suelto para que
+         *     la pantalla pueda mostrarlo sin adivinar: con un diccionario sin forma, el
+         *     tipo que se genera para el frontend es `{}` y acceder a `cliente` no
+         *     compila.
+         */
+        DatosFilaPagos: {
+            /** Cliente */
+            cliente?: string | null;
+            /** Servicio */
+            servicio?: string | null;
+            /** Cantidad */
+            cantidad?: number | null;
+            /** Valor */
+            valor?: number | null;
+            /** Fecha */
+            fecha?: string | null;
+            /**
+             * Abonos
+             * @default []
+             */
+            abonos: [
+                string | null,
+                number | null
+            ][];
+            /** Vendedor */
+            vendedor?: string | null;
+            /** Medio */
+            medio?: string | null;
+            /** Banco */
+            banco?: string | null;
+        };
         /** DesafioMfa */
         DesafioMfa: {
             /**
@@ -4386,6 +4528,60 @@ export interface components {
              */
             fila?: number | null;
         };
+        /** FilaImportada */
+        FilaImportada: {
+            /** Fila Numero */
+            fila_numero: number;
+            /**
+             * Resultado
+             * @enum {string}
+             */
+            resultado: "nuevo" | "actualizado" | "sin_cambio" | "conflicto" | "rechazado";
+            /** Detalle */
+            detalle: string | null;
+            datos: components["schemas"]["DatosFilaPagos"];
+        };
+        /**
+         * FilaPagosEntrada
+         * @description Una fila de la hoja PAGOS, ya leída por la pantalla.
+         *
+         *     Llega leída en el navegador y no como archivo a propósito: las hojas
+         *     ADELANTOS y CLIENTES GENERAL del mismo libro traen una columna CONTRASEÑA
+         *     con las claves de los portales consulares en texto plano, y por D-09 eso no
+         *     entra al sistema ni de paso. Si se subiera el libro entero, esas claves
+         *     quedarían en el disco del servidor aunque nunca se leyeran.
+         */
+        FilaPagosEntrada: {
+            /**
+             * Fila
+             * @description La fila del Excel, para poder volver a ella
+             */
+            fila: number;
+            /** Cliente */
+            cliente?: string | null;
+            /** Servicio */
+            servicio?: string | null;
+            /** Cantidad */
+            cantidad?: number | null;
+            /** Valor */
+            valor?: number | null;
+            /** Fecha */
+            fecha?: string | null;
+            /**
+             * Abonos
+             * @default []
+             */
+            abonos: [
+                string | null,
+                number | null
+            ][];
+            /** Vendedor */
+            vendedor?: string | null;
+            /** Medio */
+            medio?: string | null;
+            /** Banco */
+            banco?: string | null;
+        };
         /** FilaSalida */
         FilaSalida: {
             /** Fila Numero */
@@ -4687,6 +4883,35 @@ export interface components {
              */
             filas: components["schemas"]["FilaSalida"][];
         };
+        /** ImportacionVentasSalida */
+        ImportacionVentasSalida: {
+            /** Id */
+            id: number;
+            /** Archivo Nombre */
+            archivo_nombre: string | null;
+            /** Filas Totales */
+            filas_totales: number;
+            /** Nuevos */
+            nuevos: number;
+            /** Sin Cambios */
+            sin_cambios: number;
+            /** Rechazados */
+            rechazados: number;
+            /** Estado */
+            estado: string;
+            /**
+             * Iniciada En
+             * Format: date-time
+             */
+            iniciada_en: string;
+            /** Aplicada En */
+            aplicada_en: string | null;
+            /**
+             * Filas
+             * @default []
+             */
+            filas: components["schemas"]["FilaImportada"][];
+        };
         /** ImportarEntrada */
         ImportarEntrada: {
             /** Movimientos */
@@ -4711,6 +4936,13 @@ export interface components {
             sin_fecha: number;
             /** Sin Valor */
             sin_valor: number;
+        };
+        /** ImportarVentasEntrada */
+        ImportarVentasEntrada: {
+            /** Filas */
+            filas: components["schemas"]["FilaPagosEntrada"][];
+            /** Archivo */
+            archivo?: string | null;
         };
         /** IndicadorSalida */
         IndicadorSalida: {
@@ -11236,6 +11468,152 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VentaSalida"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    importar_previsualizar_api_v1_ventas_importar_previsualizar_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportarVentasEntrada"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportacionVentasSalida"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    importar_aplicar_api_v1_ventas_importar__importacion_id__aplicar_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                importacion_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AplicarVentasSalida"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    importar_descartar_api_v1_ventas_importar__importacion_id__descartar_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                importacion_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportacionVentasSalida"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    importar_listar_api_v1_ventas_importar_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportacionVentasSalida"][];
+                };
+            };
+        };
+    };
+    importar_detalle_api_v1_ventas_importar__importacion_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                importacion_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportacionVentasSalida"];
                 };
             };
             /** @description Validation Error */

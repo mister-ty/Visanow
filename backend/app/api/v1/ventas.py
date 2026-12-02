@@ -5,6 +5,7 @@ from app.core.deps import ip_cliente, requiere
 from app.db.session import get_db
 from app.models.esquema import Negocios, Usuarios
 from app.schemas import ventas as esq
+from app.services import importacion_ventas as serv_importar
 from app.services import ventas as servicio
 
 router = APIRouter(tags=['cotización y ventas'])
@@ -67,6 +68,70 @@ def registrar(datos: esq.RegistrarVentaEntrada, request: Request,
     n = servicio.registrar(db, actor, ip=ip_cliente(request),
                            **datos.model_dump(exclude_unset=True))
     return _salida(db, servicio.obtener(db, n.id))
+
+
+# ------------------------------- importar ventas desde la hoja PAGOS (RF-014)
+#
+# Rutas fijas antes que la variable `/ventas/{negocio_id}`: están al final del
+# archivo pero sus caminos no chocan, porque `/ventas/importar/...` tiene un
+# segmento más. Si algún día se agrega `/ventas/{algo}/importar`, revisar.
+
+def _importacion(db: Session, imp, con_filas: bool = True) -> esq.ImportacionVentasSalida:
+    filas = serv_importar.filas_de(db, imp.id) if con_filas else []
+    return esq.ImportacionVentasSalida(
+        id=imp.id, archivo_nombre=imp.archivo_nombre, filas_totales=imp.filas_totales,
+        nuevos=imp.nuevos, sin_cambios=imp.sin_cambios, rechazados=imp.rechazados,
+        estado=imp.estado, iniciada_en=imp.iniciada_en, aplicada_en=imp.aplicada_en,
+        filas=[esq.FilaImportada(fila_numero=f.fila_numero, resultado=f.resultado,
+                                 detalle=f.detalle, datos=f.datos) for f in filas])
+
+
+@router.post('/ventas/importar/previsualizar', response_model=esq.ImportacionVentasSalida,
+             status_code=status.HTTP_201_CREATED)
+def importar_previsualizar(datos: esq.ImportarVentasEntrada, request: Request,
+                           actor: Usuarios = Depends(requiere('negocios.crear')),
+                           db: Session = Depends(get_db)):
+    """Clasifica la hoja PAGOS sin tocar una sola venta (RF-014).
+
+    Dice, fila por fila, cuál entraría, cuál ya está y cuál no se puede leer.
+    Nada cambia hasta que alguien aplique: cargar ventas mueve plata y la
+    cartera es el número con el que se decide a quién se le cobra.
+    """
+    imp = serv_importar.previsualizar(
+        db, actor, [f.model_dump() for f in datos.filas],
+        archivo=datos.archivo, ip=ip_cliente(request))
+    return _importacion(db, imp)
+
+
+@router.post('/ventas/importar/{importacion_id}/aplicar',
+             response_model=esq.AplicarVentasSalida)
+def importar_aplicar(importacion_id: int, request: Request,
+                     actor: Usuarios = Depends(requiere('negocios.crear')),
+                     db: Session = Depends(get_db)):
+    """Crea las ventas que la previsualización marcó como nuevas."""
+    return esq.AplicarVentasSalida(
+        **serv_importar.aplicar(db, actor, importacion_id, ip=ip_cliente(request)))
+
+
+@router.post('/ventas/importar/{importacion_id}/descartar',
+             response_model=esq.ImportacionVentasSalida)
+def importar_descartar(importacion_id: int, request: Request,
+                       actor: Usuarios = Depends(requiere('negocios.crear')),
+                       db: Session = Depends(get_db)):
+    imp = serv_importar.descartar(db, actor, importacion_id, ip=ip_cliente(request))
+    return _importacion(db, imp, con_filas=False)
+
+
+@router.get('/ventas/importar', response_model=list[esq.ImportacionVentasSalida])
+def importar_listar(_: Usuarios = Depends(requiere('negocios.ver')),
+                    db: Session = Depends(get_db)):
+    return [_importacion(db, i, con_filas=False) for i in serv_importar.listar(db)]
+
+
+@router.get('/ventas/importar/{importacion_id}', response_model=esq.ImportacionVentasSalida)
+def importar_detalle(importacion_id: int, _: Usuarios = Depends(requiere('negocios.ver')),
+                     db: Session = Depends(get_db)):
+    return _importacion(db, serv_importar.obtener(db, importacion_id))
 
 
 # Ojo con el orden: `/ventas/repetidas` va ANTES de `/ventas/{negocio_id}`.

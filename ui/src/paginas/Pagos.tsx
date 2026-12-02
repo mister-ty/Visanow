@@ -1,5 +1,6 @@
 import {
-  Alert, Badge, Button, Card, Center, Group, Loader, Modal, NumberInput, Select, SimpleGrid, Stack,
+  Alert, Badge, Button, Card, Center, FileInput, Group, Loader, Modal, NumberInput, Select,
+  SimpleGrid, Stack,
   Switch, Table, Tabs, Text, TextInput, Textarea, Title,
 } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
@@ -109,6 +110,7 @@ export function Pagos() {
             rightSection={repetidas.data?.length ? <Badge size="sm" color="red">{repetidas.data.length}</Badge> : null}>
             Ventas repetidas
           </Tabs.Tab>
+          {puede('negocios.crear') && <Tabs.Tab value="importar">Cargar ventas</Tabs.Tab>}
         </Tabs.List>
         <Tabs.Panel value="cartera" pt="md"><Cartera abrirVenta={setVentaAbierta} /></Tabs.Panel>
         <Tabs.Panel value="bandeja" pt="md">
@@ -121,6 +123,7 @@ export function Pagos() {
           <VentasRepetidas grupos={repetidas.data} cargando={repetidas.isPending}
             abrirVenta={setVentaAbierta} />
         </Tabs.Panel>
+        <Tabs.Panel value="importar" pt="md"><ImportarVentas /></Tabs.Panel>
       </Tabs>
 
       <ModalPago abierto={registrando} cerrar={() => setRegistrando(false)} />
@@ -872,4 +875,213 @@ function ModalAnular({ copia, cerrar }: {
         </Group>
       </Stack>
     </Modal>)
+}
+
+// ------------------------------------------------- importar ventas del Excel
+
+const NOMBRE_RESULTADO: Record<string, string> = {
+  nuevo: 'Entra', sin_cambio: 'Ya está', rechazado: 'No se puede leer',
+  actualizado: 'Se actualiza', conflicto: 'Revisar',
+}
+const COLOR_RESULTADO: Record<string, string> = {
+  nuevo: 'teal', sin_cambio: 'gray', rechazado: 'red',
+  actualizado: 'blue', conflicto: 'orange',
+}
+
+/** Cargar las ventas nuevas desde la hoja PAGOS (RF-014).
+ *
+ *  La administradora lo preguntó el 21/11: «¿cómo hago para cargar las nuevas
+ *  ventas?». No podía: cargar un Excel era una herramienta de desarrollo que
+ *  corría el desarrollador, ella mandaba el archivo y esperaba.
+ *
+ *  Se lee SOLO la hoja PAGOS y SOLO en este navegador. No es una comodidad: otras
+ *  hojas del mismo libro traen una columna con las claves de los portales
+ *  consulares en texto plano, y por D-09 eso no entra al sistema ni de paso. Si
+ *  se subiera el libro entero, esas claves quedarían en el disco del servidor
+ *  aunque nunca se leyeran. El detalle de qué hoja y qué columna está en
+ *  `lib/excelVentas.ts`, que es donde se decide qué se lee.
+ */
+function ImportarVentas() {
+  const cq = useQueryClient()
+  const [archivo, setArchivo] = useState<File | null>(null)
+  const [abierta, setAbierta] = useState<number | null>(null)
+
+  const previas = useQuery({
+    queryKey: ['importar-ventas'],
+    queryFn: () => exigir(api.GET('/api/v1/ventas/importar')),
+  })
+  const detalle = useQuery({
+    queryKey: ['importar-ventas', abierta],
+    queryFn: () => exigir(api.GET('/api/v1/ventas/importar/{importacion_id}', {
+      params: { path: { importacion_id: abierta! } },
+    })),
+    enabled: abierta !== null,
+  })
+
+  const previsualizar = useMutation({
+    mutationFn: async (f: File) => {
+      const { leerExcelVentas } = await import('../lib/excelVentas')
+      const { filas, faltantes, sinHoja } = await leerExcelVentas(f)
+      if (sinHoja) throw new Error('Ese libro no tiene una hoja «PAGOS». ¿Es el archivo correcto?')
+      if (faltantes.length) {
+        throw new Error(`A la hoja PAGOS le faltan columnas: ${faltantes.join(', ')}.`)
+      }
+      if (filas.length === 0) throw new Error('La hoja PAGOS no tiene filas.')
+      return exigir(api.POST('/api/v1/ventas/importar/previsualizar', {
+        body: { filas, archivo: f.name },
+      }))
+    },
+    onSuccess: (d) => {
+      cq.invalidateQueries({ queryKey: ['importar-ventas'] })
+      setAbierta(d.id); setArchivo(null)
+    },
+    onError: (e) => mostrarError(e, 'No se pudo leer el archivo'),
+  })
+
+  const aplicar = useMutation({
+    mutationFn: (id: number) => exigir(api.POST('/api/v1/ventas/importar/{importacion_id}/aplicar', {
+      params: { path: { importacion_id: id } },
+    })),
+    onSuccess: (r) => {
+      notifications.show({
+        color: 'teal', title: 'Ventas cargadas',
+        message: `${r.ventas} venta(s), ${r.clientes_nuevos} cliente(s) nuevo(s)`
+          + (r.saltadas ? `, ${r.saltadas} ya existían` : ''),
+      })
+      invalidarTodo(cq); cq.invalidateQueries({ queryKey: ['importar-ventas'] })
+    },
+    onError: (e) => mostrarError(e, 'No se pudo aplicar'),
+  })
+
+  const descartar = useMutation({
+    mutationFn: (id: number) => exigir(api.POST('/api/v1/ventas/importar/{importacion_id}/descartar', {
+      params: { path: { importacion_id: id } },
+    })),
+    onSuccess: () => { cq.invalidateQueries({ queryKey: ['importar-ventas'] }); setAbierta(null) },
+    onError: (e) => mostrarError(e),
+  })
+
+  const d = detalle.data
+  const sinServicio = (d?.filas ?? []).filter((f) => (f.detalle ?? '').includes('no reconozco el servicio'))
+
+  return (
+    <Stack>
+      <Alert color="blue" variant="light" title="Cómo funciona">
+        <Text size="sm">
+          Suba el libro de cuentas. <b>Se lee solo la hoja PAGOS y solo en este navegador</b>:
+          al servidor viajan únicamente las filas de esa hoja, nunca el archivo. Las hojas con
+          las claves de los consulados no se tocan.
+        </Text>
+        <Text size="sm" mt="xs">
+          Primero verá qué entraría y qué ya está. <b>Nada cambia hasta que acepte.</b>
+        </Text>
+      </Alert>
+
+      <Group align="flex-end">
+        <FileInput flex={1} maw={420} label="Libro de cuentas" placeholder="Elegir .xlsx"
+          accept=".xlsx,.xls" clearable value={archivo} onChange={setArchivo} />
+        <Button mb={2} disabled={!archivo} loading={previsualizar.isPending}
+          onClick={() => archivo && previsualizar.mutate(archivo)}>Revisar el archivo</Button>
+      </Group>
+
+      {previas.data && previas.data.length > 0 && (
+        <Card withBorder padding={0}>
+          <Table.ScrollContainer minWidth={640}>
+            <Table verticalSpacing="xs" highlightOnHover>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Archivo</Table.Th><Table.Th>Cuándo</Table.Th>
+                  <Table.Th ta="right">Filas</Table.Th><Table.Th ta="right">Entran</Table.Th>
+                  <Table.Th ta="right">Ya están</Table.Th><Table.Th ta="right">No se leen</Table.Th>
+                  <Table.Th>Estado</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {previas.data.map((i) => (
+                  <Table.Tr key={i.id} style={{ cursor: 'pointer' }}
+                    onClick={() => setAbierta(i.id)}>
+                    <Table.Td><Text size="sm">{i.archivo_nombre ?? '—'}</Text></Table.Td>
+                    <Table.Td><Text size="sm">{formatearDia(i.iniciada_en.slice(0, 10))}</Text></Table.Td>
+                    <Table.Td ta="right">{i.filas_totales}</Table.Td>
+                    <Table.Td ta="right"><Text size="sm" c="teal" fw={600}>{i.nuevos}</Text></Table.Td>
+                    <Table.Td ta="right">{i.sin_cambios}</Table.Td>
+                    <Table.Td ta="right">{i.rechazados}</Table.Td>
+                    <Table.Td><Badge size="sm" variant="light">{i.estado}</Badge></Table.Td>
+                  </Table.Tr>))}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
+        </Card>)}
+
+      <Modal opened={abierta !== null} onClose={() => setAbierta(null)} size="xl"
+        title="Qué va a entrar">
+        {detalle.isPending && <Center h={120}><Loader color="teal" /></Center>}
+        {d && (
+          <Stack>
+            <SimpleGrid cols={{ base: 2, sm: 4 }}>
+              <Tarjeta titulo="Filas" valor={d.filas_totales} />
+              <Tarjeta titulo="Entran" valor={d.nuevos} color="teal" />
+              <Tarjeta titulo="Ya están" valor={d.sin_cambios} />
+              <Tarjeta titulo="No se leen" valor={d.rechazados} color={d.rechazados ? 'red' : undefined} />
+            </SimpleGrid>
+
+            {/* Los servicios que no están en el catálogo se agrupan: ver 19 veces
+                «no reconozco el servicio VISA CHINA» no dice nada, y «faltan 7
+                servicios en el catálogo» dice qué hay que hacer. */}
+            {sinServicio.length > 0 && (
+              <Alert color="orange" variant="light" title="Servicios que no están en el catálogo">
+                <Text size="sm">
+                  {sinServicio.length} fila(s) no entran porque su servicio no existe en el
+                  catálogo. Agréguelo en Configuración, con su precio, y vuelva a subir el
+                  archivo.
+                </Text>
+                <Text size="sm" mt="xs">
+                  {[...new Set(sinServicio.map((f) => String(f.datos.servicio ?? '')))].join(' · ')}
+                </Text>
+              </Alert>)}
+
+            <Table.ScrollContainer minWidth={700}>
+              <Table verticalSpacing="xs">
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Fila</Table.Th><Table.Th>Cliente</Table.Th>
+                    <Table.Th>Servicio</Table.Th><Table.Th ta="right">Valor</Table.Th>
+                    <Table.Th>Qué pasa</Table.Th><Table.Th>Detalle</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {d.filas.map((f) => (
+                    <Table.Tr key={f.fila_numero}>
+                      <Table.Td>{f.fila_numero}</Table.Td>
+                      <Table.Td><Text size="sm">{String(f.datos.cliente ?? '—')}</Text></Table.Td>
+                      <Table.Td><Text size="sm">{String(f.datos.servicio ?? '—')}</Text></Table.Td>
+                      <Table.Td ta="right">
+                        <Text size="sm">{formatearPesos(Number(f.datos.valor ?? 0))}</Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Badge size="sm" variant="light" color={COLOR_RESULTADO[f.resultado]}>
+                          {NOMBRE_RESULTADO[f.resultado]}</Badge>
+                      </Table.Td>
+                      <Table.Td><Text size="xs" c="dimmed">{f.detalle ?? ''}</Text></Table.Td>
+                    </Table.Tr>))}
+                </Table.Tbody>
+              </Table>
+            </Table.ScrollContainer>
+
+            {d.estado === 'previsualizada' && (
+              <Group justify="flex-end">
+                <Button variant="default" loading={descartar.isPending}
+                  onClick={() => descartar.mutate(d.id)}>Descartar</Button>
+                <Button disabled={d.nuevos === 0} loading={aplicar.isPending}
+                  onClick={() => aplicar.mutate(d.id)}>
+                  Cargar {d.nuevos} venta(s)
+                </Button>
+              </Group>)}
+            {d.estado !== 'previsualizada' && (
+              <Alert color="gray" variant="light">
+                Esta revisión ya está «{d.estado}». Suba el archivo otra vez si quiere repetirla.
+              </Alert>)}
+          </Stack>)}
+      </Modal>
+    </Stack>)
 }
