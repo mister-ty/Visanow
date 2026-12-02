@@ -308,13 +308,18 @@ function Cartera({ abrirVenta }: { abrirVenta: (id: number) => void }) {
   )
 }
 
-function Tarjeta({ titulo, valor, sub, color }: {
+function Tarjeta({ titulo, valor, sub, color, cuenta }: {
   titulo: string; valor: number | undefined; sub?: string; color?: string
+  /** Cuando lo que se muestra son cosas contadas y no plata. Sin esto, «348
+   *  filas» salía como «$ 348», que se lee como un monto. */
+  cuenta?: boolean
 }) {
   return (
     <Card withBorder padding="md">
       <Text size="xs" c="dimmed" tt="uppercase" fw={600}>{titulo}</Text>
-      <Text size="xl" fw={700} c={color}>{formatearPesos(valor)}</Text>
+      <Text size="xl" fw={700} c={color}>
+        {cuenta ? (valor ?? 0).toLocaleString('es-CO') : formatearPesos(valor)}
+      </Text>
       {sub && <Text size="xs" c="dimmed">{sub}</Text>}
     </Card>)
 }
@@ -1019,10 +1024,11 @@ function ImportarVentas() {
         {d && (
           <Stack>
             <SimpleGrid cols={{ base: 2, sm: 4 }}>
-              <Tarjeta titulo="Filas" valor={d.filas_totales} />
-              <Tarjeta titulo="Entran" valor={d.nuevos} color="teal" />
-              <Tarjeta titulo="Ya están" valor={d.sin_cambios} />
-              <Tarjeta titulo="No se leen" valor={d.rechazados} color={d.rechazados ? 'red' : undefined} />
+              <Tarjeta titulo="Filas" valor={d.filas_totales} cuenta />
+              <Tarjeta titulo="Entran" valor={d.nuevos} color="teal" cuenta />
+              <Tarjeta titulo="Ya están" valor={d.sin_cambios} cuenta />
+              <Tarjeta titulo="No se leen" valor={d.rechazados} cuenta
+                color={d.rechazados ? 'red' : undefined} />
             </SimpleGrid>
 
             {/* Los servicios que no están en el catálogo se agrupan: ver 19 veces
@@ -1040,34 +1046,6 @@ function ImportarVentas() {
                 </Text>
               </Alert>)}
 
-            <Table.ScrollContainer minWidth={700}>
-              <Table verticalSpacing="xs">
-                <Table.Thead>
-                  <Table.Tr>
-                    <Table.Th>Fila</Table.Th><Table.Th>Cliente</Table.Th>
-                    <Table.Th>Servicio</Table.Th><Table.Th ta="right">Valor</Table.Th>
-                    <Table.Th>Qué pasa</Table.Th><Table.Th>Detalle</Table.Th>
-                  </Table.Tr>
-                </Table.Thead>
-                <Table.Tbody>
-                  {d.filas.map((f) => (
-                    <Table.Tr key={f.fila_numero}>
-                      <Table.Td>{f.fila_numero}</Table.Td>
-                      <Table.Td><Text size="sm">{String(f.datos.cliente ?? '—')}</Text></Table.Td>
-                      <Table.Td><Text size="sm">{String(f.datos.servicio ?? '—')}</Text></Table.Td>
-                      <Table.Td ta="right">
-                        <Text size="sm">{formatearPesos(Number(f.datos.valor ?? 0))}</Text>
-                      </Table.Td>
-                      <Table.Td>
-                        <Badge size="sm" variant="light" color={COLOR_RESULTADO[f.resultado]}>
-                          {NOMBRE_RESULTADO[f.resultado]}</Badge>
-                      </Table.Td>
-                      <Table.Td><Text size="xs" c="dimmed">{f.detalle ?? ''}</Text></Table.Td>
-                    </Table.Tr>))}
-                </Table.Tbody>
-              </Table>
-            </Table.ScrollContainer>
-
             {d.estado === 'previsualizada' && (
               <Group justify="flex-end">
                 <Button variant="default" loading={descartar.isPending}
@@ -1081,6 +1059,41 @@ function ImportarVentas() {
               <Alert color="gray" variant="light">
                 Esta revisión ya está «{d.estado}». Suba el archivo otra vez si quiere repetirla.
               </Alert>)}
+
+            {/* La tabla va dentro de un alto fijo y con el encabezado pegado: son
+                348 filas en el libro de noviembre, y con la tabla suelta los
+                botones quedaban al final, así que para cargar había que recorrer
+                las 348 primero. */}
+            <Text size="sm" fw={600}>Fila por fila</Text>
+            <Table.ScrollContainer minWidth={700} mah={360} type="native">
+              <Table verticalSpacing="xs" stickyHeader>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Fila</Table.Th><Table.Th>Cliente</Table.Th>
+                    <Table.Th>Servicio</Table.Th><Table.Th ta="right">Valor</Table.Th>
+                    <Table.Th miw={110}>Qué pasa</Table.Th><Table.Th>Detalle</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {d.filas.map((f) => (
+                    <Table.Tr key={f.fila_numero}>
+                      <Table.Td>{f.fila_numero}</Table.Td>
+                      <Table.Td><Text size="sm">{String(f.datos.cliente ?? '—')}</Text></Table.Td>
+                      <Table.Td><Text size="sm">{String(f.datos.servicio ?? '—')}</Text></Table.Td>
+                      <Table.Td ta="right">
+                        <Text size="sm">{formatearPesos(Number(f.datos.valor ?? 0))}</Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Badge size="sm" variant="light" style={{ whiteSpace: 'nowrap' }}
+                          color={COLOR_RESULTADO[f.resultado]}>
+                          {NOMBRE_RESULTADO[f.resultado]}</Badge>
+                      </Table.Td>
+                      <Table.Td><Text size="xs" c="dimmed">{f.detalle ?? ''}</Text></Table.Td>
+                    </Table.Tr>))}
+                </Table.Tbody>
+              </Table>
+            </Table.ScrollContainer>
+
           </Stack>)}
       </Modal>
     </Stack>)
